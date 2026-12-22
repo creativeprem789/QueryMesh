@@ -28,6 +28,7 @@ class QueryResponse(BaseModel):
     row_count: int = 0
     execution_ms: float | None = None
     error: str | None = None
+    suggested_chart: Literal["bar", "line", "pie", "table"] = "table"
 
 
 class ConversationSummary(BaseModel):
@@ -46,3 +47,16 @@ class SchemaResponse(BaseModel):
     schema_name: str
     tables: dict[str, Any]
     formatted_context: str
+
+class AuditEventSummary(BaseModel):
+    event_id: int
+    request_id: str
+    conversation_id: str | None = None
+    user_question: str
+    selected_tables: list[str] = Field(default_factory=list)
+    normalized_sql: str | None = None
+    policy_decision: str
+    rejection_reason: str | None = None
+    execution_status: str
+    latency_ms: int | None = None
+    created_at: str | None = None

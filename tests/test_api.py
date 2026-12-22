@@ -42,6 +42,7 @@ def test_query_endpoint_success_and_history():
             can_answer=True,
             sql="SELECT status, COUNT(*) AS cnt FROM orders GROUP BY status ORDER BY cnt DESC",
             reasoning="Aggregates orders by status.",
+            suggested_chart="bar",
         )
     )
     app.dependency_overrides[get_sql_generator] = lambda: stub
@@ -52,6 +53,7 @@ def test_query_endpoint_success_and_history():
         assert body["status"] == "success"
         assert body["row_count"] == 4
         assert body["tables_referenced"] == ["orders"]
+        assert body["suggested_chart"] == "bar"
         assert body["conversation_id"] is not None
 
         # Verify conversation appears in /conversations and /history
@@ -86,3 +88,13 @@ def test_query_endpoint_refused():
 def test_query_endpoint_rejects_empty_question():
     res = client.post("/query", json={"question": ""})
     assert res.status_code == 422
+
+
+def test_audit_endpoint_returns_events():
+    res = client.get("/audit?limit=10")
+    assert res.status_code == 200
+    body = res.json()
+    assert isinstance(body, list)
+    assert len(body) >= 1
+    assert "policy_decision" in body[0]
+    assert "execution_status" in body[0]

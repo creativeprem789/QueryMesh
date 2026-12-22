@@ -39,6 +39,7 @@ class QueryRunResult:
     question: str
     attempts: int
     reasoning: str
+    suggested_chart: Literal["bar", "line", "pie", "table"] = "table"
     request_id: str | None = None
     conversation_id: str | None = None
     validated_sql: str | None = None
@@ -127,17 +128,18 @@ def run_text_to_sql(
                     latency_ms=latency_ms,
                 )
 
-            return QueryRunResult(
-                status="success",
-                question=question,
-                attempts=attempt,
-                reasoning=gen.reasoning,
-                request_id=request_id,
-                conversation_id=active_conv_id,
-                validated_sql=validation.validated_sql,
-                validation=validation,
-                execution=execution,
-            )
+                return QueryRunResult(
+                    status="success",
+                    question=question,
+                    attempts=attempt,
+                    reasoning=gen.reasoning,
+                    suggested_chart=gen.suggested_chart,
+                    request_id=request_id,
+                    conversation_id=active_conv_id,
+                    validated_sql=validation.validated_sql,
+                    validation=validation,
+                    execution=execution,
+                )
         except SQLValidationError as exc:
             last_policy_decision = "rejected"
             previous_sql = gen.sql
@@ -169,4 +171,5 @@ def run_text_to_sql(
         request_id=request_id,
         conversation_id=active_conv_id,
         error=previous_error,
+        
     )

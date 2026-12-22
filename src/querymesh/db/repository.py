@@ -149,3 +149,46 @@ def list_conversations(
         }
         for r in rows
     ]
+
+def list_audit_events(
+    limit: int = 50,
+    engine: Engine = metadata_engine,
+) -> list[dict[str, Any]]:
+    """Return recent audit events ordered newest-first for observability."""
+    sql = text(
+        """
+        SELECT
+            event_id,
+            request_id,
+            conversation_id,
+            user_question,
+            selected_tables,
+            normalized_sql,
+            policy_decision,
+            rejection_reason,
+            execution_status,
+            latency_ms,
+            created_at
+        FROM app_meta.audit_events
+        ORDER BY event_id DESC
+        LIMIT :limit
+        """
+    )
+    with engine.connect() as conn:
+        rows = conn.execute(sql, {"limit": limit}).fetchall()
+    return [
+        {
+            "event_id": r[0],
+            "request_id": r[1],
+            "conversation_id": r[2],
+            "user_question": r[3],
+            "selected_tables": r[4] or [],
+            "normalized_sql": r[5],
+            "policy_decision": r[6],
+            "rejection_reason": r[7],
+            "execution_status": r[8],
+            "latency_ms": r[9],
+            "created_at": r[10].isoformat() if r[10] else None,
+        }
+        for r in rows
+    ]

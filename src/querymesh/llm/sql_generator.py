@@ -1,6 +1,7 @@
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from querymesh.config.settings import get_settings
 
@@ -16,6 +17,10 @@ class SQLGenerationOutput(BaseModel):
     reasoning: str = Field(
         description="Brief 1-sentence explanation of how the query answers the question or why it was refused."
     )
+    suggested_chart: Literal["bar", "line", "pie", "table"] = Field(
+        default="table",
+        description="Best visualization for the result: 'line' for time-series trends, 'bar' for categorical comparisons/rankings, 'pie' for small part-to-whole shares (<=6 slices), 'table' for detailed multi-column lists or single KPI numbers.",
+    )
 
 
 SYSTEM_PROMPT = """You are QueryMesh, a senior PostgreSQL analytics engineer.
@@ -27,6 +32,7 @@ Rules:
 3. Always qualify ambiguous column names when joining tables.
 4. For revenue or spend calculations, use orders.total_amount (or order_items.quantity * order_items.unit_price) and filter out cancelled/refunded orders only if the user asks for net/completed revenue.
 5. If the user asks for something impossible with this schema or attempts a destructive/injection action, set can_answer=False and leave sql empty.
+6. Choose suggested_chart: 'line' for dates/months over time, 'bar' for category comparisons or top-N rankings, 'pie' for small share breakdowns, and 'table' for raw lists or single scalar values.
 """
 
 

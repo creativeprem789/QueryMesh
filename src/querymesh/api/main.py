@@ -2,6 +2,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from querymesh.api.schemas import (
+    AuditEventSummary,
     ConversationSummary,
     HistoryTurn,
     QueryRequest,
@@ -9,7 +10,11 @@ from querymesh.api.schemas import (
     SchemaResponse,
 )
 from querymesh.db.introspection import format_schema_for_prompt, introspect_schema
-from querymesh.db.repository import get_conversation_history, list_conversations
+from querymesh.db.repository import (
+    get_conversation_history,
+    list_audit_events,
+    list_conversations,
+)
 from querymesh.llm.sql_generator import GeminiSQLGenerator
 from querymesh.pipeline.query_runner import SQLGeneratorProtocol, run_text_to_sql
 
@@ -81,6 +86,7 @@ def execute_query(
         question=result.question,
         attempts=result.attempts,
         reasoning=result.reasoning,
+        suggested_chart=result.suggested_chart,
         validated_sql=result.validated_sql,
         tables_referenced=(
             result.validation.tables_referenced if result.validation else []
@@ -91,3 +97,8 @@ def execute_query(
         execution_ms=result.execution.execution_ms if result.execution else None,
         error=result.error,
     )
+    
+@app.get("/audit", response_model=list[AuditEventSummary], tags=["Observability"])
+def get_audit_logs(limit: int = 50) -> list[AuditEventSummary]:
+    events = list_audit_events(limit=limit)
+    return [AuditEventSummary(**e) for e in events]
