@@ -1,5 +1,7 @@
 from dataclasses import dataclass
+import time
 from typing import Literal, Protocol
+import uuid
 
 from querymesh.db.executor import (
     ExecutionResult,
@@ -7,6 +9,11 @@ from querymesh.db.executor import (
     execute_readonly_query,
 )
 from querymesh.db.introspection import format_schema_for_prompt, introspect_schema
+from querymesh.db.repository import (
+    ensure_conversation,
+    get_conversation_history,
+    log_audit_event,
+)
 from querymesh.llm.sql_generator import GeminiSQLGenerator, SQLGenerationOutput
 from querymesh.security.sql_validator import (
     SQLValidationError,
@@ -32,6 +39,8 @@ class QueryRunResult:
     question: str
     attempts: int
     reasoning: str
+    request_id: str | None = None
+    conversation_id: str | None = None
     validated_sql: str | None = None
     validation: ValidationResult | None = None
     execution: ExecutionResult | None = None
@@ -41,10 +50,22 @@ class QueryRunResult:
 def run_text_to_sql(
     question: str,
     generator: SQLGeneratorProtocol | None = None,
+    conversation_id: str | None = None,
     history: list[dict[str, str]] | None = None,
     max_retries: int = 2,
+    enable_audit: bool = True,
 ) -> QueryRunResult:
+    start = time.perf_counter()
+    request_id = str(uuid.uuid4())
     llm = generator or GeminiSQLGenerator()
+
+    active_conv_id = conversation_id
+    effective_history = history
+    if enable_audit:
+        active_conv_id = ensure_conversation(conversation_id)
+        if effective_history is None:
+            effective_history = get_conversation_history(active_conv_id)
+
     tables = introspect_schema()
     allowed_tables = set(tables.keys())
     schema_context = format_schema_for_prompt(tables)
@@ -52,6 +73,7 @@ def run_text_to_sql(
     previous_sql: str | None = None
     previous_error: str | None = None
     last_reasoning = ""
+    last_policy_decision = "allowed"
 
     for attempt in range(1, max_retries + 2):
         gen = llm.generate_sql(
@@ -59,38 +81,92 @@ def run_text_to_sql(
             schema_context=schema_context,
             previous_sql=previous_sql,
             previous_error=previous_error,
-            history=history,
+            history=effective_history,
         )
         last_reasoning = gen.reasoning
 
         if not gen.can_answer:
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            if enable_audit:
+                log_audit_event(
+                    request_id=request_id,
+                    conversation_id=active_conv_id,
+                    user_question=question,
+                    selected_tables=None,
+                    normalized_sql=None,
+                    policy_decision="rejected",
+                    rejection_reason=gen.reasoning,
+                    execution_status="refused",
+                    latency_ms=latency_ms,
+                )
             return QueryRunResult(
                 status="refused",
                 question=question,
                 attempts=attempt,
                 reasoning=gen.reasoning,
+                request_id=request_id,
+                conversation_id=active_conv_id,
             )
 
         try:
             validation = validate_sql(gen.sql, allowed_tables=allowed_tables)
+            last_policy_decision = "allowed"
             execution = execute_readonly_query(validation.validated_sql)
+            latency_ms = int((time.perf_counter() - start) * 1000)
+
+            if enable_audit:
+                log_audit_event(
+                    request_id=request_id,
+                    conversation_id=active_conv_id,
+                    user_question=question,
+                    selected_tables=validation.tables_referenced,
+                    normalized_sql=validation.validated_sql,
+                    policy_decision="allowed",
+                    rejection_reason=None,
+                    execution_status="success",
+                    latency_ms=latency_ms,
+                )
+
             return QueryRunResult(
                 status="success",
                 question=question,
                 attempts=attempt,
                 reasoning=gen.reasoning,
+                request_id=request_id,
+                conversation_id=active_conv_id,
                 validated_sql=validation.validated_sql,
                 validation=validation,
                 execution=execution,
             )
-        except (SQLValidationError, QueryExecutionError) as exc:
+        except SQLValidationError as exc:
+            last_policy_decision = "rejected"
             previous_sql = gen.sql
             previous_error = str(exc)
+        except QueryExecutionError as exc:
+            last_policy_decision = "allowed"
+            previous_sql = gen.sql
+            previous_error = str(exc)
+
+    latency_ms = int((time.perf_counter() - start) * 1000)
+    if enable_audit:
+        log_audit_event(
+            request_id=request_id,
+            conversation_id=active_conv_id,
+            user_question=question,
+            selected_tables=None,
+            normalized_sql=previous_sql,
+            policy_decision=last_policy_decision,
+            rejection_reason=previous_error,
+            execution_status="failed",
+            latency_ms=latency_ms,
+        )
 
     return QueryRunResult(
         status="failed",
         question=question,
         attempts=max_retries + 1,
         reasoning=last_reasoning,
+        request_id=request_id,
+        conversation_id=active_conv_id,
         error=previous_error,
     )

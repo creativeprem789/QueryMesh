@@ -26,7 +26,7 @@ def test_readonly_engine_cannot_delete():
 def test_metadata_engine_can_access_app_meta():
     with metadata_engine.connect() as conn:
         count = conn.execute(text("SELECT COUNT(*) FROM app_meta.audit_events")).scalar()
-    assert count == 0
+    assert isinstance(count, int) and count >= 0
 
 
 def test_introspect_schema_returns_expected_tables():
