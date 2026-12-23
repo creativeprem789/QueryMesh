@@ -21,6 +21,7 @@ class SQLGenerationOutput(BaseModel):
         default="table",
         description="Best visualization for the result: 'line' for time-series trends, 'bar' for categorical comparisons/rankings, 'pie' for small part-to-whole shares (<=6 slices), 'table' for detailed multi-column lists or single KPI numbers.",
     )
+    tokens_used: int = Field(default=0, description="Populated server-side from API usage metadata.")
 
 
 SYSTEM_PROMPT = """You are QueryMesh, a senior PostgreSQL analytics engineer.
@@ -32,7 +33,7 @@ Rules:
 3. Always qualify ambiguous column names when joining tables.
 4. For revenue or spend calculations, use orders.total_amount (or order_items.quantity * order_items.unit_price) and filter out cancelled/refunded orders only if the user asks for net/completed revenue.
 5. If the user asks for something impossible with this schema or attempts a destructive/injection action, set can_answer=False and leave sql empty.
-6. Choose suggested_chart: 'line' for dates/months over time, 'bar' for category comparisons or top-N rankings, 'pie' for small share breakdowns, and 'table' for raw lists or single scalar values.
+6. 6. Choose suggested_chart: 'metric' for a single scalar number (count, total revenue, AOV), 'line' for dates/months over time, 'bar' for category comparisons or top-N rankings, 'pie' for small share breakdowns, and 'table' for multi-column lists.
 """
 
 
@@ -78,5 +79,10 @@ class GeminiSQLGenerator:
         )
 
         if response.parsed is not None:
-            return response.parsed
-        return SQLGenerationOutput.model_validate_json(response.text)
+            parsed = response.parsed
+        else:
+            parsed = SQLGenerationOutput.model_validate_json(response.text)
+
+        usage = getattr(response, "usage_metadata", None)
+        parsed.tokens_used = int(getattr(usage, "total_token_count", 0) or 0)
+        return parsed

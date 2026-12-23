@@ -39,12 +39,15 @@ class QueryRunResult:
     question: str
     attempts: int
     reasoning: str
-    suggested_chart: Literal["bar", "line", "pie", "table"] = "table"
+    suggested_chart: Literal["metric", "bar", "line", "pie", "table"] = "table"
     request_id: str | None = None
     conversation_id: str | None = None
     validated_sql: str | None = None
     validation: ValidationResult | None = None
     execution: ExecutionResult | None = None
+    latency_ms: int | None = None
+    tokens: int = 0
+    error_type: str | None = None
     error: str | None = None
 
 
@@ -75,6 +78,7 @@ def run_text_to_sql(
     previous_error: str | None = None
     last_reasoning = ""
     last_policy_decision = "allowed"
+    total_tokens = 0
 
     for attempt in range(1, max_retries + 2):
         gen = llm.generate_sql(
@@ -84,6 +88,7 @@ def run_text_to_sql(
             previous_error=previous_error,
             history=effective_history,
         )
+        total_tokens += getattr(gen, "tokens_used", 0)
         last_reasoning = gen.reasoning
 
         if not gen.can_answer:
@@ -107,6 +112,9 @@ def run_text_to_sql(
                 reasoning=gen.reasoning,
                 request_id=request_id,
                 conversation_id=active_conv_id,
+                latency_ms=latency_ms,
+                tokens=total_tokens,
+                error_type="refused",
             )
 
         try:
@@ -128,22 +136,48 @@ def run_text_to_sql(
                     latency_ms=latency_ms,
                 )
 
-                return QueryRunResult(
-                    status="success",
-                    question=question,
-                    attempts=attempt,
-                    reasoning=gen.reasoning,
-                    suggested_chart=gen.suggested_chart,
+            return QueryRunResult(
+                status="success",
+                question=question,
+                attempts=attempt,
+                reasoning=gen.reasoning,
+                suggested_chart=gen.suggested_chart,
+                request_id=request_id,
+                conversation_id=active_conv_id,
+                validated_sql=validation.validated_sql,
+                validation=validation,
+                execution=execution,
+                latency_ms=latency_ms,
+                tokens=total_tokens,
+            )
+
+        except SQLValidationError as exc:
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            if enable_audit:
+                log_audit_event(
                     request_id=request_id,
                     conversation_id=active_conv_id,
-                    validated_sql=validation.validated_sql,
-                    validation=validation,
-                    execution=execution,
+                    user_question=question,
+                    selected_tables=None,
+                    normalized_sql=gen.sql,
+                    policy_decision="rejected",
+                    rejection_reason=str(exc),
+                    execution_status="failed",
+                    latency_ms=latency_ms,
                 )
-        except SQLValidationError as exc:
-            last_policy_decision = "rejected"
-            previous_sql = gen.sql
-            previous_error = str(exc)
+            return QueryRunResult(
+                status="failed",
+                question=question,
+                attempts=attempt,
+                reasoning=gen.reasoning,
+                request_id=request_id,
+                conversation_id=active_conv_id,
+                latency_ms=latency_ms,
+                tokens=total_tokens,
+                error_type="policy_rejected",
+                error=str(exc),
+            )
+
         except QueryExecutionError as exc:
             last_policy_decision = "allowed"
             previous_sql = gen.sql
@@ -170,6 +204,8 @@ def run_text_to_sql(
         reasoning=last_reasoning,
         request_id=request_id,
         conversation_id=active_conv_id,
+        latency_ms=latency_ms,
+        tokens=total_tokens,
+        error_type="execution_error",
         error=previous_error,
-        
     )

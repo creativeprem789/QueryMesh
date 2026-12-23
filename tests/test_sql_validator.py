@@ -65,6 +65,7 @@ def test_valid_cte_is_allowed():
         "SELECT * FROM orders UNION SELECT * FROM app_meta.conversations",
         "SELECT * FROM nonexistent_table",
         "SELECT * FROM orders LIMIT 0",
+        "SELECT * FROM customers FOR UPDATE"
     ],
 )
 def test_adversarial_queries_are_blocked(bad_sql: str):

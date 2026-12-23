@@ -82,7 +82,8 @@ def validate_sql(
         raise SQLValidationError(
             f"Only SELECT statements are allowed. Found: {type(stmt).__name__}."
         )
-
+    if list(stmt.find_all(exp.Lock)):
+        raise SQLValidationError("Locking reads (FOR UPDATE / FOR SHARE) are not allowed.")
     # 2. Walk entire AST for forbidden operations or functions
     for node in stmt.walk():
         if isinstance(node, FORBIDDEN_NODE_TYPES):

@@ -95,6 +95,9 @@ def execute_query(
         rows=result.execution.rows if result.execution else [],
         row_count=result.execution.row_count if result.execution else 0,
         execution_ms=result.execution.execution_ms if result.execution else None,
+        latency_ms=result.latency_ms,
+        tokens=result.tokens,
+        error_type=result.error_type,
         error=result.error,
     )
     

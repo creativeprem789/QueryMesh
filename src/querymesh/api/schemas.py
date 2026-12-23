@@ -29,6 +29,9 @@ class QueryResponse(BaseModel):
     execution_ms: float | None = None
     error: str | None = None
     suggested_chart: Literal["bar", "line", "pie", "table"] = "table"
+    latency_ms: int | None = None
+    tokens: int = 0
+    error_type: str | None = None
 
 
 class ConversationSummary(BaseModel):
