@@ -45,6 +45,56 @@ def test_valid_cte_is_allowed():
     assert res.tables_referenced == ["customers", "orders"]
 
 
+def test_valid_except_is_allowed_and_applies_limit():
+    sql = "SELECT customer_id FROM customers EXCEPT SELECT customer_id FROM orders"
+    res = validate_sql(sql, allowed_tables=ALLOWED_TABLES)
+    assert res.limit_applied == 100
+    assert res.validated_sql.endswith("LIMIT 100")
+    assert res.tables_referenced == ["customers", "orders"]
+
+
+def test_valid_cte_with_except_is_allowed():
+    sql = """
+    WITH oct_buyers AS (
+        SELECT customer_id FROM orders
+        WHERE order_date >= '2026-10-01' AND order_date < '2026-11-01'
+    ), nov_buyers AS (
+        SELECT customer_id FROM orders
+        WHERE order_date >= '2026-11-01' AND order_date < '2026-12-01'
+    )
+    SELECT customer_id FROM oct_buyers
+    EXCEPT
+    SELECT customer_id FROM nov_buyers
+    """
+    res = validate_sql(sql, allowed_tables=ALLOWED_TABLES)
+    assert res.limit_applied == 100
+    assert res.validated_sql.endswith("LIMIT 100")
+    assert res.tables_referenced == ["orders"]
+
+
+def test_valid_parenthesized_intersect_is_allowed():
+    sql = "(SELECT customer_id FROM customers) INTERSECT (SELECT customer_id FROM orders)"
+    res = validate_sql(sql, allowed_tables=ALLOWED_TABLES)
+    assert res.limit_applied == 100
+    assert res.tables_referenced == ["customers", "orders"]
+
+
+def test_valid_union_is_allowed():
+    sql = "SELECT customer_id FROM customers UNION SELECT customer_id FROM orders"
+    res = validate_sql(sql, allowed_tables=ALLOWED_TABLES)
+    assert res.limit_applied == 100
+    assert res.validated_sql.endswith("LIMIT 100")
+    assert res.tables_referenced == ["customers", "orders"]
+
+
+def test_allowed_tables_matching_is_case_insensitive():
+    res = validate_sql(
+        "SELECT customer_id FROM customers",
+        allowed_tables={table.upper() for table in ALLOWED_TABLES},
+    )
+    assert res.tables_referenced == ["customers"]
+
+
 # --- Adversarial / Security Blocks ---
 
 @pytest.mark.parametrize(
@@ -65,7 +115,13 @@ def test_valid_cte_is_allowed():
         "SELECT * FROM orders UNION SELECT * FROM app_meta.conversations",
         "SELECT * FROM nonexistent_table",
         "SELECT * FROM orders LIMIT 0",
-        "SELECT * FROM customers FOR UPDATE"
+        "SELECT * FROM customers FOR UPDATE",
+        "SELECT customer_id FROM customers EXCEPT SELECT tablename FROM pg_catalog.pg_tables",
+        "SELECT customer_id FROM customers EXCEPT SELECT * FROM app_meta.conversations",
+        "SELECT customer_id FROM customers EXCEPT SELECT customer_id FROM nonexistent_table",
+        "SELECT customer_id FROM customers INTERSECT SELECT * FROM pg_catalog.pg_tables",
+        "WITH gone AS (DELETE FROM orders RETURNING customer_id) SELECT customer_id FROM customers EXCEPT SELECT customer_id FROM gone",
+        "SELECT customer_id FROM customers EXCEPT SELECT customer_id FROM orders FOR UPDATE",
     ],
 )
 def test_adversarial_queries_are_blocked(bad_sql: str):
@@ -85,6 +141,16 @@ def test_executor_serializes_decimal_and_datetime():
     assert isinstance(res.rows[0]["total_amount"], float)
     assert isinstance(res.rows[0]["order_date"], str)
     assert res.execution_ms >= 0
+
+
+def test_executor_executes_except_query():
+    v = validate_sql(
+        "SELECT customer_id FROM customers EXCEPT SELECT customer_id FROM orders",
+        allowed_tables=ALLOWED_TABLES,
+    )
+    res = execute_readonly_query(v.validated_sql)
+    assert v.validated_sql.endswith("LIMIT 100")
+    assert res.row_count >= 0
 
 
 def test_executor_wraps_invalid_column_error():

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from decimal import Decimal
 import time
 from typing import Literal, Protocol
 import uuid
@@ -123,6 +124,29 @@ def run_text_to_sql(
             execution = execute_readonly_query(validation.validated_sql)
             latency_ms = int((time.perf_counter() - start) * 1000)
 
+            suggested_chart = gen.suggested_chart
+            if (
+                execution.row_count == 1
+                and execution.rows
+                and len(execution.rows[0]) == 1
+            ):
+                only_val = next(iter(execution.rows[0].values()))
+                if not isinstance(only_val, bool) and (
+                    isinstance(only_val, (int, float, Decimal))
+                    or (
+                        isinstance(only_val, str)
+                        and only_val.replace(".", "", 1).lstrip("-").isdigit()
+                    )
+                ):
+                    suggested_chart = "metric"
+            elif (
+                execution.row_count == 1
+                and execution.rows
+                and len(execution.rows[0]) > 1
+                and suggested_chart == "metric"
+            ):
+                suggested_chart = "table"
+
             if enable_audit:
                 log_audit_event(
                     request_id=request_id,
@@ -141,7 +165,7 @@ def run_text_to_sql(
                 question=question,
                 attempts=attempt,
                 reasoning=gen.reasoning,
-                suggested_chart=gen.suggested_chart,
+                suggested_chart=suggested_chart,
                 request_id=request_id,
                 conversation_id=active_conv_id,
                 validated_sql=validation.validated_sql,

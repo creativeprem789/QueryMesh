@@ -6,7 +6,7 @@ class Settings(BaseSettings):
     readonly_db_url:str
     
     gemini_api_key: str=""
-    gemini_model: str="gemini-2.5-flash"
+    gemini_model: str="gemini-3.5-flash-lite"
     
     default_row_limit: int=100
     max_row_limit: int=500

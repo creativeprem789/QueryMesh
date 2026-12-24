@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
@@ -42,6 +43,8 @@ FORBIDDEN_FUNCTIONS = {
     "current_setting",
 }
 
+SET_OPERATION_TYPES = (exp.Union, exp.Intersect, exp.Except)
+
 ALLOWED_SCHEMA = "ecommerce"
 
 
@@ -53,6 +56,24 @@ class ValidationResult:
     tables_referenced: list[str]
 
 
+def _validate_query_branches(node: exp.Expression) -> None:
+    if isinstance(node, exp.Subquery):
+        if node.this is None:
+            raise SQLValidationError("Invalid empty subquery.")
+        _validate_query_branches(node.this)
+    elif isinstance(node, SET_OPERATION_TYPES):
+        if node.this is None or node.expression is None:
+            raise SQLValidationError(
+                f"Incomplete set operation: {type(node).__name__}."
+            )
+        _validate_query_branches(node.this)
+        _validate_query_branches(node.expression)
+    elif not isinstance(node, exp.Select):
+        raise SQLValidationError(
+            f"Only SELECT statements are allowed. Found: {type(node).__name__}."
+        )
+
+
 def validate_sql(
     sql: str,
     allowed_tables: set[str] | None = None,
@@ -60,8 +81,15 @@ def validate_sql(
     max_limit: int | None = None,
 ) -> ValidationResult:
     settings = get_settings()
-    default_limit = default_limit if default_limit is not None else settings.default_row_limit
+    default_limit = (
+        default_limit if default_limit is not None else settings.default_row_limit
+    )
     max_limit = max_limit if max_limit is not None else settings.max_row_limit
+    normalized_allowed = (
+        {table.lower() for table in allowed_tables}
+        if allowed_tables is not None
+        else None
+    )
 
     if not sql or not sql.strip():
         raise SQLValidationError("SQL query cannot be empty.")
@@ -77,13 +105,14 @@ def validate_sql(
 
     stmt = statements[0]
 
-    # 1. Root must be SELECT or UNION
-    if not isinstance(stmt, (exp.Select, exp.Union)):
-        raise SQLValidationError(
-            f"Only SELECT statements are allowed. Found: {type(stmt).__name__}."
-        )
+    # 1. Root and every set-operation branch must be SELECT / UNION / INTERSECT / EXCEPT
+    _validate_query_branches(stmt)
+
     if list(stmt.find_all(exp.Lock)):
-        raise SQLValidationError("Locking reads (FOR UPDATE / FOR SHARE) are not allowed.")
+        raise SQLValidationError(
+            "Locking reads (FOR UPDATE / FOR SHARE) are not allowed."
+        )
+
     # 2. Walk entire AST for forbidden operations or functions
     for node in stmt.walk():
         if isinstance(node, FORBIDDEN_NODE_TYPES):
@@ -113,8 +142,10 @@ def validate_sql(
         if table_name in cte_names:
             continue
 
-        if allowed_tables is not None and table_name not in allowed_tables:
-            raise SQLValidationError(f"Table '{table_name}' is not in the allowed schema.")
+        if normalized_allowed is not None and table_name not in normalized_allowed:
+            raise SQLValidationError(
+                f"Table '{table_name}' is not in the allowed schema."
+            )
 
         referenced_tables.add(table_name)
 

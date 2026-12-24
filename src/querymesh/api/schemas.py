@@ -28,7 +28,7 @@ class QueryResponse(BaseModel):
     row_count: int = 0
     execution_ms: float | None = None
     error: str | None = None
-    suggested_chart: Literal["bar", "line", "pie", "table"] = "table"
+    suggested_chart: Literal["metric", "bar", "line", "pie", "table"] = "table"
     latency_ms: int | None = None
     tokens: int = 0
     error_type: str | None = None
